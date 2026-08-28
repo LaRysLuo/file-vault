@@ -1,0 +1,10 @@
+node_modules/
+dist/
+release/
+release-*/
+dist-*/
+*.fvault
+*.fva
+*.tmp-*
+.DS_Store
+npm-debug.log*

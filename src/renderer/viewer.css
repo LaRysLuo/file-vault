@@ -1,0 +1,32 @@
+:root {
+  color-scheme: dark;
+  font-family: Inter, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #0b0f0c; }
+button { font: inherit; cursor: pointer; }
+
+.viewer-shell { width: 100%; height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) 52px; color: #f7faf8; }
+.image-stage { position: relative; min-height: 0; display: grid; grid-template-columns: 76px minmax(0, 1fr) 76px; }
+.canvas { min-width: 0; min-height: 0; display: grid; place-items: center; overflow: hidden; background-color: #202622; background-image: linear-gradient(45deg, #1a201c 25%, transparent 25%), linear-gradient(-45deg, #1a201c 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1a201c 75%), linear-gradient(-45deg, transparent 75%, #1a201c 75%); background-size: 24px 24px; background-position: 0 0, 0 12px, 12px -12px, -12px 0; }
+.canvas img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; }
+.canvas p { max-width: 520px; padding: 10px 14px; border-radius: 9px; color: #c8d1cb; background: rgba(8,12,9,.82); font-size: 13px; text-align: center; }
+.arrow { border: 0; color: rgba(255,255,255,.84); background: #0f1411; font: 300 54px/1 "Segoe UI", sans-serif; transition: color .15s, background .15s; }
+.arrow:hover:not(:disabled) { color: #fff; background: #172019; }
+.arrow:disabled { opacity: .18; cursor: default; }
+.close { position: absolute; top: 18px; right: 94px; width: 42px; height: 42px; border: 0; border-radius: 50%; color: #fff; background: rgba(0,0,0,.62); font-size: 26px; line-height: 1; }
+.close:hover { background: rgba(143,38,38,.88); }
+footer { min-width: 0; display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; gap: 20px; padding: 0 22px; color: #cbd3ce; background: #080b09; font-size: 12px; }
+footer span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+footer span:last-child { justify-self: end; font-variant-numeric: tabular-nums; }
+.hint { color: #7f8b84; }
+.hidden { display: none !important; }
+
+@media (max-width: 700px) {
+  .image-stage { grid-template-columns: 54px minmax(0, 1fr) 54px; }
+  .close { right: 66px; }
+  .hint { display: none; }
+  footer { grid-template-columns: minmax(0,1fr) auto; }
+}

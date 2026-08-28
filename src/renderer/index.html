@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+  <title>文件保险箱</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32"><path d="M8 14V10a8 8 0 0 1 16 0v4h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V16a2 2 0 0 1 2-2h2Zm4 0h8v-4a4 4 0 0 0-8 0v4Zm4 5a3 3 0 0 0-1 5.83V27h2v-2.17A3 3 0 0 0 16 19Z"/></svg>
+      </div>
+      <div>
+        <h1>文件保险箱</h1>
+        <p>重要文件，只由你的密码打开</p>
+      </div>
+      <div class="topbar-actions">
+        <span class="local-badge">本地处理 · 不上传</span>
+        <button id="open-updater" class="update-button" type="button">检查更新</button>
+      </div>
+    </header>
+
+    <nav class="tabs" aria-label="主要功能">
+      <button class="tab active" type="button" data-tab="encrypt">加密文件</button>
+      <button class="tab" type="button" data-tab="decrypt">解开保险箱</button>
+    </nav>
+
+    <section id="encrypt-panel" class="panel active">
+      <div id="drop-zone" class="drop-zone" tabindex="0">
+        <div class="file-icon" aria-hidden="true">
+          <svg viewBox="0 0 48 48"><path d="M10 4h18l10 10v30H10V4Zm18 3v9h9M17 25h14M17 32h14"/></svg>
+        </div>
+        <h2>把文件放进保险箱</h2>
+        <p>拖放一个或多个文件到这里，或从电脑中选择</p>
+        <button id="select-files" class="secondary-button" type="button">选择文件</button>
+      </div>
+
+      <div id="selected-card" class="selected-card hidden">
+        <div class="section-heading">
+          <div>
+            <h2>已选择 <span id="file-count">0</span> 个文件</h2>
+            <p id="file-total">0 B</p>
+          </div>
+          <button id="clear-files" class="text-button" type="button">清空</button>
+        </div>
+        <ul id="file-list" class="file-list"></ul>
+      </div>
+
+      <form id="encrypt-form" class="action-card hidden">
+        <label for="encrypt-password">设置密码</label>
+        <div class="password-row">
+          <input id="encrypt-password" type="password" minlength="8" autocomplete="new-password" placeholder="至少 8 个字符" required>
+          <button class="reveal" type="button" data-target="encrypt-password" aria-label="显示密码">显示</button>
+        </div>
+        <label for="confirm-password">确认密码</label>
+        <div class="password-row">
+          <input id="confirm-password" type="password" minlength="8" autocomplete="new-password" placeholder="再次输入密码" required>
+          <button class="reveal" type="button" data-target="confirm-password" aria-label="显示密码">显示</button>
+        </div>
+        <p class="hint">密码不会被保存。忘记密码后，任何人都无法恢复文件。</p>
+        <label class="destroy-option" for="destroy-source">
+          <input id="destroy-source" type="checkbox">
+          <span>
+            <strong>加密成功后销毁源文件</strong>
+            <small>将尝试覆写并删除；SSD、云盘和文件系统历史仍可能保留底层副本。</small>
+          </span>
+        </label>
+        <button id="encrypt-button" class="primary-button" type="submit">创建加密保险箱</button>
+      </form>
+    </section>
+
+    <section id="decrypt-panel" class="panel">
+      <div id="vault-picker" class="drop-zone compact" tabindex="0">
+        <div class="vault-icon" aria-hidden="true">
+          <svg viewBox="0 0 48 48"><rect x="7" y="8" width="34" height="32" rx="4"/><circle cx="24" cy="24" r="8"/><path d="M24 20v5l3 2M11 14h-3M11 34h-3"/></svg>
+        </div>
+        <h2>打开一个保险箱</h2>
+        <p>拖入 .fva 文件，或双击电脑中的保险箱文件</p>
+        <button id="select-vault" class="secondary-button" type="button">选择保险箱</button>
+      </div>
+
+      <form id="decrypt-form" class="action-card hidden">
+        <div class="vault-summary">
+          <div class="summary-icon">FV</div>
+          <div>
+            <strong id="vault-name"></strong>
+            <p id="vault-info">正在读取…</p>
+          </div>
+          <button id="change-vault" class="text-button" type="button">更换</button>
+        </div>
+        <label for="decrypt-password">保险箱密码</label>
+        <div class="password-row">
+          <input id="decrypt-password" type="password" autocomplete="current-password" placeholder="输入创建时设置的密码" required>
+          <button class="reveal" type="button" data-target="decrypt-password" aria-label="显示密码">显示</button>
+        </div>
+        <button id="decrypt-button" class="primary-button" type="submit">解锁并查看文件</button>
+      </form>
+
+      <section id="opened-vault" class="action-card hidden">
+        <div class="opened-heading">
+          <div>
+            <span class="eyebrow">保险箱已解锁</span>
+            <h2 id="opened-vault-name"></h2>
+            <p id="opened-vault-info"></p>
+          </div>
+          <div class="opened-actions">
+            <button id="add-to-vault" class="secondary-button compact-button" type="button">添加文件</button>
+            <button id="lock-vault" class="text-button" type="button">关闭保险箱</button>
+          </div>
+        </div>
+        <div class="list-toolbar">
+          <label class="select-all-option"><input id="select-all-entries" type="checkbox" checked> 全选</label>
+          <span id="selected-entry-count"></span>
+        </div>
+        <ul id="vault-entry-list" class="vault-entry-list"></ul>
+        <p class="session-hint">为保护明文，保险箱将在关闭窗口或闲置 30 分钟后自动锁定。</p>
+        <button id="save-selected" class="primary-button" type="button">保存选中的文件</button>
+      </section>
+    </section>
+
+    <section id="progress-card" class="progress-card hidden" aria-live="polite">
+      <div class="progress-copy">
+        <strong id="progress-title">正在处理…</strong>
+        <span id="progress-percent">0%</span>
+      </div>
+      <div class="progress-track"><div id="progress-bar" class="progress-bar"></div></div>
+      <p id="progress-detail">请不要关闭应用</p>
+    </section>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+  </main>
+
+  <dialog id="file-detail-dialog" class="detail-dialog">
+    <div class="detail-heading">
+      <div>
+        <span class="eyebrow">文件详情</span>
+        <h2 id="detail-name"></h2>
+      </div>
+      <button id="close-details" class="dialog-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <dl class="detail-grid">
+      <div><dt>文件类型</dt><dd id="detail-type"></dd></div>
+      <div><dt>文件大小</dt><dd id="detail-size"></dd></div>
+      <div><dt>修改时间</dt><dd id="detail-time"></dd></div>
+      <div><dt>保险箱状态</dt><dd>已验证、未保存</dd></div>
+    </dl>
+  </dialog>
+
+  <dialog id="update-dialog" class="detail-dialog update-dialog">
+    <div class="detail-heading">
+      <div>
+        <span class="eyebrow">应用更新</span>
+        <h2 id="update-title">检查新版本</h2>
+      </div>
+      <button id="close-updater" class="dialog-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <p id="update-message" class="update-message">正在准备检查更新…</p>
+    <div class="update-versions">
+      <span>当前版本 <strong id="current-version">—</strong></span>
+      <span id="available-version-row" class="hidden">最新版本 <strong id="available-version">—</strong></span>
+    </div>
+    <div id="update-download-progress" class="update-progress hidden">
+      <div class="progress-copy"><span>下载进度</span><strong id="update-percent">0%</strong></div>
+      <div class="progress-track"><div id="update-progress-bar" class="progress-bar"></div></div>
+      <p id="update-bytes"></p>
+    </div>
+    <section id="release-notes-section" class="release-notes hidden">
+      <strong>本次更新</strong>
+      <p id="release-notes"></p>
+    </section>
+    <button id="update-action" class="primary-button" type="button">检查更新</button>
+    <p class="update-footnote">更新包由 GitHub Releases 提供，下载完成后由你确认重启安装。</p>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

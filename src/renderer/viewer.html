@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src data:">
+  <title>图片预览 - 文件保险箱</title>
+  <link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+  <main class="viewer-shell">
+    <div class="image-stage">
+      <button id="previous" class="arrow previous" type="button" aria-label="上一张">‹</button>
+      <div class="canvas">
+        <p id="status">正在安全读取图片…</p>
+        <img id="image" class="hidden" alt="保险箱图片预览">
+      </div>
+      <button id="next" class="arrow next" type="button" aria-label="下一张">›</button>
+      <button id="close" class="close" type="button" aria-label="退出全屏">×</button>
+    </div>
+    <footer>
+      <span id="name"></span>
+      <span class="hint">← → 切换 · Esc 退出</span>
+      <span id="count"></span>
+    </footer>
+  </main>
+  <script src="viewer.js"></script>
+</body>
+</html>
