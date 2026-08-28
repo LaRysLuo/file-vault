@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('fileVault', {
   openImageViewer: (sessionId, entryIndex) => ipcRenderer.invoke('vault:open-image-viewer', { sessionId, entryIndex }),
   addFilesToVault: (sessionId) => ipcRenderer.invoke('vault:add-files', sessionId),
   saveEntries: (sessionId, selectedIndexes) => ipcRenderer.invoke('vault:save-entries', { sessionId, selectedIndexes }),
+  moveEntry: (sessionId, entryIndex, mode) => ipcRenderer.invoke('vault:move-entry', { sessionId, entryIndex, mode }),
   lock: (sessionId) => ipcRenderer.invoke('vault:lock', sessionId),
   showItem: (itemPath) => ipcRenderer.invoke('shell:show-item', itemPath),
   getUpdateState: () => ipcRenderer.invoke('updater:get-state'),

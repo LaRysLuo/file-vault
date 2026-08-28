@@ -9,6 +9,7 @@ const state = {
   toastTimer: null,
   thumbnailObserver: null,
   thumbnailGeneration: 0,
+  pendingMoveEntryId: null,
   update: { status: 'idle', currentVersion: '—' }
 };
 const $ = (selector) => document.querySelector(selector);
@@ -208,7 +209,12 @@ function renderVaultEntries() {
     const meta = document.createElement('span');
     meta.textContent = `${formatBytes(entry.size)} · ${formatDate(entry.mtimeMs)}`;
     copy.append(name, meta);
-    item.append(checkbox, thumbnail, copy);
+    const moveButton = document.createElement('button');
+    moveButton.type = 'button';
+    moveButton.className = 'entry-move';
+    moveButton.textContent = '移出保险箱';
+    moveButton.setAttribute('aria-label', `移出 ${entry.name}`);
+    item.append(checkbox, thumbnail, copy, moveButton);
     return item;
   }));
   state.thumbnailObserver = new IntersectionObserver((records) => {
@@ -234,8 +240,10 @@ async function lockCurrentSession() {
   state.thumbnailObserver = null;
   state.sessionId = null;
   state.vaultEntries = [];
+  state.pendingMoveEntryId = null;
   document.body.classList.remove('vault-open');
   if ($('#file-detail-dialog').open) $('#file-detail-dialog').close();
+  if ($('#move-entry-dialog').open) $('#move-entry-dialog').close();
   $('#opened-vault').classList.add('hidden');
   if (sessionId) await window.fileVault.lock(sessionId);
 }
@@ -361,6 +369,16 @@ async function activateVaultEntry(entryId) {
 }
 
 $('#vault-entry-list').addEventListener('click', (event) => {
+  const moveButton = event.target.closest('.entry-move');
+  if (moveButton) {
+    const item = moveButton.closest('[data-entry-id]');
+    const entry = item && state.vaultEntries.find((candidate) => candidate.id === Number(item.dataset.entryId));
+    if (!entry || state.busy) return;
+    state.pendingMoveEntryId = entry.id;
+    $('#move-entry-name').textContent = entry.name;
+    $('#move-entry-dialog').showModal();
+    return;
+  }
   if (event.target.closest('input, button, label')) return;
   const item = event.target.closest('[data-entry-id]');
   if (item) activateVaultEntry(Number(item.dataset.entryId));
@@ -375,6 +393,46 @@ $('#vault-entry-list').addEventListener('keydown', (event) => {
 });
 
 $('#close-details').addEventListener('click', () => $('#file-detail-dialog').close());
+
+function closeMoveEntryDialog() {
+  state.pendingMoveEntryId = null;
+  if ($('#move-entry-dialog').open) $('#move-entry-dialog').close();
+}
+
+async function movePendingEntry(mode) {
+  if (state.busy || !state.sessionId || state.pendingMoveEntryId === null) return;
+  const entryId = state.pendingMoveEntryId;
+  const entry = state.vaultEntries.find((item) => item.id === entryId);
+  closeMoveEntryDialog();
+  if (!entry) return showToast('找不到要移出的文件，请重新选择', true);
+  setBusy(true);
+  try {
+    const response = await window.fileVault.moveEntry(state.sessionId, entryId, mode);
+    if (response.canceled) return;
+    if (!response.ok) {
+      if (response.error.code === 'SESSION_EXPIRED') await lockCurrentSession();
+      return showToast(response.error.message, true);
+    }
+    state.vaultEntries = response.result.entries;
+    renderVaultEntries();
+    updateOpenedVaultSummary();
+    const nowEmpty = state.vaultEntries.length === 0;
+    if (response.result.savedPath) {
+      showToast(`已保存并移出 ${response.result.removedEntry.name}${nowEmpty ? '，保险箱现在为空' : ''}`);
+      window.fileVault.showItem(response.result.savedPath);
+    } else {
+      showToast(`已从保险箱销毁 ${response.result.removedEntry.name}${nowEmpty ? '，保险箱现在为空' : ''}`);
+    }
+  } finally {
+    setBusy(false);
+    if (state.sessionId) updateEntrySelection();
+  }
+}
+
+$('#close-move-entry').addEventListener('click', closeMoveEntryDialog);
+$('#move-entry-dialog').addEventListener('close', () => { state.pendingMoveEntryId = null; });
+$('#move-entry-save').addEventListener('click', () => movePendingEntry('save'));
+$('#move-entry-destroy').addEventListener('click', () => movePendingEntry('destroy'));
 
 
 $('#add-to-vault').addEventListener('click', async () => {
@@ -493,7 +551,7 @@ window.addEventListener('dragover', (event) => event.preventDefault());
 window.addEventListener('drop', (event) => event.preventDefault());
 
 window.fileVault.onProgress((progress) => {
-  const titles = { encrypting: '正在加密文件…', destroying: '正在销毁源文件…', verifying: '正在验证密码与完整性…', updating: '正在更新保险箱…', restoring: '正在保存文件…', ready: '保险箱已解锁', complete: '处理完成' };
+  const titles = { encrypting: '正在加密文件…', destroying: '正在销毁源文件…', verifying: '正在验证密码与完整性…', updating: '正在更新保险箱…', removing: '正在移出保险箱…', restoring: '正在保存文件…', ready: '保险箱已解锁', complete: '处理完成' };
   $('#progress-card').classList.remove('hidden');
   $('#progress-title').textContent = titles[progress.phase] || '正在处理…';
   $('#progress-percent').textContent = `${progress.percent}%`;
@@ -501,6 +559,7 @@ window.fileVault.onProgress((progress) => {
   const details = {
     verifying: '验证完成前不会显示任何文件',
     destroying: '此阶段不可撤销，请不要关闭应用',
+    removing: '正在重新加密保险箱，请不要移动或关闭保险箱文件',
     restoring: '正在写入所选文件，请不要关闭应用',
     updating: '正在重新认证加密，请不要移动或关闭保险箱文件'
   };

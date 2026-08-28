@@ -136,6 +136,8 @@ body.vault-open .app-shell { width: min(1480px, calc(100% - 48px)); }
 .vault-entry-list .entry-copy { padding: 11px 12px 12px; }
 .entry-copy strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .entry-copy span { display: block; margin-top: 4px; overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.entry-move { align-self: flex-start; margin: 0 12px 12px; padding: 5px 8px; border: 1px solid #dec9c9; border-radius: 7px; color: var(--danger); background: #fff; font-size: 10px; font-weight: 750; }
+.entry-move:hover { border-color: #c99595; background: #fff3f3; }
 .session-hint { margin: 12px 0 0; color: var(--muted); font-size: 11px; }
 
 .detail-dialog { width: min(460px, calc(100% - 36px)); padding: 22px; border: 1px solid var(--line); border-radius: 16px; color: var(--ink); background: var(--card); box-shadow: 0 20px 70px rgba(0,0,0,.24); }
@@ -147,6 +149,13 @@ body.vault-open .app-shell { width: min(1480px, calc(100% - 48px)); }
 .detail-grid div { padding: 12px; border-radius: 10px; background: #f5f2eb; }
 .detail-grid dt { margin-bottom: 5px; color: var(--muted); font-size: 10px; }
 .detail-grid dd { margin: 0; font-size: 13px; font-weight: 700; word-break: break-word; }
+.move-entry-message { margin: 18px 0 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.move-entry-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+.move-entry-actions .primary-button { margin: 0; }
+.danger-button { padding: 11px 16px; border: 0; border-radius: 10px; color: #fff; background: var(--danger); font-weight: 750; }
+.danger-button:hover { background: #862929; }
+.danger-button:disabled { opacity: .5; cursor: wait; }
+.destroy-note { margin: 12px 0 0; color: #866b55; font-size: 10px; line-height: 1.5; }
 .update-dialog { width: min(510px, calc(100% - 36px)); }
 .update-message { margin: 18px 0 12px; color: var(--ink); font-size: 14px; line-height: 1.55; }
 .update-versions { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--muted); font-size: 11px; }
@@ -175,4 +184,5 @@ body.vault-open .app-shell { width: min(1480px, calc(100% - 48px)); }
   .opened-heading { align-items: stretch; flex-direction: column; }
   .opened-actions { justify-content: space-between; }
   .vault-entry-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-height: none; }
+  .move-entry-actions { grid-template-columns: 1fr; }
 }

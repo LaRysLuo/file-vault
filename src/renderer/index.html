@@ -149,6 +149,22 @@
     </dl>
   </dialog>
 
+  <dialog id="move-entry-dialog" class="detail-dialog move-entry-dialog">
+    <div class="detail-heading">
+      <div>
+        <span class="eyebrow">移出保险箱</span>
+        <h2 id="move-entry-name"></h2>
+      </div>
+      <button id="close-move-entry" class="dialog-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <p class="move-entry-message">请选择如何处理这个文件。完成后，它将不再保留在保险箱中。</p>
+    <div class="move-entry-actions">
+      <button id="move-entry-save" class="primary-button" type="button">保存为单独文件</button>
+      <button id="move-entry-destroy" class="danger-button" type="button">不保存，直接销毁</button>
+    </div>
+    <p class="destroy-note">直接销毁不可撤销；SSD、云盘或文件系统历史仍可能保留底层副本。</p>
+  </dialog>
+
   <dialog id="update-dialog" class="detail-dialog update-dialog">
     <div class="detail-heading">
       <div>

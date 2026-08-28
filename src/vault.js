@@ -176,7 +176,7 @@ function validateOuterHeader(header) {
     header.cipher !== 'aes-256-gcm' ||
     header.kdf !== 'scrypt' ||
     !Number.isInteger(header.fileCount) ||
-    header.fileCount < 1 ||
+    header.fileCount < 0 ||
     header.fileCount > 100000 ||
     typeof header.salt !== 'string' ||
     typeof header.iv !== 'string'
@@ -528,6 +528,12 @@ function sameFileState(stat, expected) {
     stat.ino === expected.ino;
 }
 
+function sameResolvedPath(first, second) {
+  const left = path.resolve(first);
+  const right = path.resolve(second);
+  return process.platform === 'win32' ? left.toLocaleLowerCase() === right.toLocaleLowerCase() : left === right;
+}
+
 async function copyHandleRange(inputHandle, outputHandle, start, end) {
   let position = start;
   while (position < end) {
@@ -660,6 +666,194 @@ async function addFilesToOpenedVault({ openedVault, inputPaths, onProgress }) {
   }
 }
 
+async function saveOpenedVaultEntry(openedVault, entry, outputPath, onProgress) {
+  const resolvedOutput = path.resolve(outputPath);
+  if (sameResolvedPath(resolvedOutput, openedVault.vaultPath)) {
+    throw new VaultError('OUTPUT_CONFLICT', '移出的文件不能覆盖当前保险箱');
+  }
+  await fsp.mkdir(path.dirname(resolvedOutput), { recursive: true });
+  const suffix = `${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+  const tempPath = `${resolvedOutput}.tmp-${suffix}`;
+  const backupPath = `${resolvedOutput}.backup-${suffix}`;
+  let inputHandle;
+  let outputHandle;
+  let backedUp = false;
+  try {
+    inputHandle = await fsp.open(openedVault.tempArchivePath, 'r');
+    outputHandle = await fsp.open(tempPath, 'wx');
+    let position = entry.dataOffset;
+    let remaining = entry.size;
+    let processed = 0;
+    while (remaining > 0) {
+      const length = Math.min(IO_CHUNK_BYTES, remaining);
+      const chunk = await readExactly(inputHandle, length, position);
+      await writeBuffer(outputHandle, chunk);
+      position += length;
+      remaining -= length;
+      processed += length;
+      reportProgress(onProgress, 'restoring', processed, entry.size);
+    }
+    await outputHandle.sync();
+    await outputHandle.close();
+    outputHandle = undefined;
+    await inputHandle.close();
+    inputHandle = undefined;
+
+    try {
+      const targetStat = await fsp.lstat(resolvedOutput);
+      if (!targetStat.isFile()) throw new VaultError('OUTPUT_CONFLICT', '保存位置不是普通文件');
+      await fsp.rename(resolvedOutput, backupPath);
+      backedUp = true;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    try {
+      await fsp.rename(tempPath, resolvedOutput);
+    } catch (error) {
+      if (backedUp) await fsp.rename(backupPath, resolvedOutput).catch(() => {});
+      throw error;
+    }
+    if (backedUp) await fsp.rm(backupPath, { force: true });
+    if (Number.isFinite(entry.mtimeMs) && entry.mtimeMs > 0) {
+      const time = new Date(entry.mtimeMs);
+      await fsp.utimes(resolvedOutput, time, time).catch(() => {});
+    }
+    return resolvedOutput;
+  } finally {
+    if (inputHandle) await inputHandle.close().catch(() => {});
+    if (outputHandle) await outputHandle.close().catch(() => {});
+    await fsp.rm(tempPath, { force: true }).catch(() => {});
+  }
+}
+
+async function removeEntryFromOpenedVault({ openedVault, entryIndex, outputPath = null, onProgress }) {
+  if (!openedVault || !Buffer.isBuffer(openedVault.key) || openedVault.key.length !== 32) {
+    throw new VaultError('SESSION_EXPIRED', '保险箱已自动锁定，请重新输入密码');
+  }
+  if (!Number.isInteger(entryIndex)) {
+    throw new VaultError('ENTRY_NOT_FOUND', '请选择一个要移出的文件');
+  }
+  const removedEntry = openedVault.entries.find((entry) => entry.id === entryIndex);
+  if (!removedEntry) throw new VaultError('ENTRY_NOT_FOUND', '找不到保险箱中的这个文件');
+  const currentVaultStat = await fsp.stat(openedVault.vaultPath);
+  if (!sameFileState(currentVaultStat, openedVault.vaultStat)) {
+    throw new VaultError('VAULT_CHANGED', '保险箱文件已被其他程序修改，请关闭后重新打开');
+  }
+
+  let savedPath = null;
+  if (typeof outputPath === 'string' && outputPath.length > 0) {
+    savedPath = await saveOpenedVaultEntry(openedVault, removedEntry, outputPath, onProgress);
+  }
+
+  const retainedEntries = openedVault.entries.filter((entry) => entry.id !== entryIndex);
+  const nextCount = retainedEntries.length;
+  const suffix = `${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+  const updatedArchivePath = path.join(openedVault.tempDirectory, `removed-${suffix}.archive`);
+  const encryptedTempPath = `${openedVault.vaultPath}.tmp-${suffix}`;
+  let updatedHandle;
+  let originalHandle;
+  let encryptedHandle;
+
+  try {
+    updatedHandle = await fsp.open(updatedArchivePath, 'wx');
+    await writeBuffer(updatedHandle, Buffer.concat([ARCHIVE_MAGIC, uint32(nextCount)]));
+    originalHandle = await fsp.open(openedVault.tempArchivePath, 'r');
+    let copiedBytes = 0;
+    const totalBytes = retainedEntries.reduce((sum, entry) => sum + entry.size, 0);
+    for (const entry of retainedEntries) {
+      const entryHeader = Buffer.from(JSON.stringify({ name: entry.name, size: entry.size, mtimeMs: entry.mtimeMs }), 'utf8');
+      await writeBuffer(updatedHandle, Buffer.concat([uint32(entryHeader.length), entryHeader]));
+      let position = entry.dataOffset;
+      let remaining = entry.size;
+      while (remaining > 0) {
+        const length = Math.min(IO_CHUNK_BYTES, remaining);
+        await writeBuffer(updatedHandle, await readExactly(originalHandle, length, position));
+        position += length;
+        remaining -= length;
+        copiedBytes += length;
+        reportProgress(onProgress, 'removing', copiedBytes, totalBytes);
+      }
+    }
+    await updatedHandle.sync();
+    await updatedHandle.close();
+    updatedHandle = undefined;
+    await originalHandle.close();
+    originalHandle = undefined;
+
+    const updatedStat = await fsp.stat(updatedArchivePath);
+    const newIv = crypto.randomBytes(12);
+    const nextHeader = {
+      ...openedVault.header,
+      iv: newIv.toString('base64'),
+      fileCount: nextCount,
+      totalBytes,
+      updatedAt: new Date().toISOString()
+    };
+    const nextHeaderBytes = Buffer.from(JSON.stringify(nextHeader), 'utf8');
+    const prefix = Buffer.concat([OUTER_MAGIC, uint32(nextHeaderBytes.length), nextHeaderBytes]);
+    const cipher = crypto.createCipheriv('aes-256-gcm', openedVault.key, newIv);
+    cipher.setAAD(prefix);
+    encryptedHandle = await fsp.open(encryptedTempPath, 'wx');
+    await writeBuffer(encryptedHandle, prefix);
+    let encryptedBytes = 0;
+    const updatedStream = fs.createReadStream(updatedArchivePath, { highWaterMark: IO_CHUNK_BYTES });
+    for await (const chunk of updatedStream) {
+      await writeBuffer(encryptedHandle, cipher.update(chunk));
+      encryptedBytes += chunk.length;
+      reportProgress(onProgress, 'removing', encryptedBytes, updatedStat.size);
+    }
+    await writeBuffer(encryptedHandle, cipher.final());
+    await writeBuffer(encryptedHandle, cipher.getAuthTag());
+    await encryptedHandle.sync();
+    await encryptedHandle.close();
+    encryptedHandle = undefined;
+
+    const beforeReplace = await fsp.stat(openedVault.vaultPath);
+    if (!sameFileState(beforeReplace, openedVault.vaultStat)) {
+      throw new VaultError('VAULT_CHANGED', '保险箱文件已被其他程序修改，请关闭后重新打开');
+    }
+    const archiveBackup = path.join(openedVault.tempDirectory, `previous-${suffix}.archive`);
+    await fsp.rename(openedVault.tempArchivePath, archiveBackup);
+    try {
+      await fsp.rename(updatedArchivePath, openedVault.tempArchivePath);
+    } catch (error) {
+      await fsp.rename(archiveBackup, openedVault.tempArchivePath).catch(() => {});
+      throw error;
+    }
+
+    const vaultBackup = `${openedVault.vaultPath}.backup-${suffix}`;
+    await fsp.rename(openedVault.vaultPath, vaultBackup);
+    try {
+      await fsp.rename(encryptedTempPath, openedVault.vaultPath);
+    } catch (error) {
+      await fsp.rename(vaultBackup, openedVault.vaultPath).catch(() => {});
+      await fsp.rename(openedVault.tempArchivePath, updatedArchivePath).catch(() => {});
+      await fsp.rename(archiveBackup, openedVault.tempArchivePath).catch(() => {});
+      throw error;
+    }
+
+    openedVault.entries = await readArchiveIndex(openedVault.tempArchivePath, nextCount);
+    openedVault.fileCount = nextCount;
+    openedVault.header = nextHeader;
+    const finalStat = await fsp.stat(openedVault.vaultPath);
+    openedVault.vaultStat = { size: finalStat.size, mtimeMs: finalStat.mtimeMs, dev: finalStat.dev, ino: finalStat.ino };
+    await fsp.rm(vaultBackup, { force: true }).catch(() => {});
+    await fsp.rm(archiveBackup, { force: true }).catch(() => {});
+    reportProgress(onProgress, 'ready', 1, 1);
+    return {
+      removedEntry: { id: removedEntry.id, name: removedEntry.name, size: removedEntry.size, mtimeMs: removedEntry.mtimeMs },
+      savedPath,
+      entries: openedVault.entries
+    };
+  } finally {
+    if (updatedHandle) await updatedHandle.close().catch(() => {});
+    if (originalHandle) await originalHandle.close().catch(() => {});
+    if (encryptedHandle) await encryptedHandle.close().catch(() => {});
+    await fsp.rm(updatedArchivePath, { force: true }).catch(() => {});
+    await fsp.rm(encryptedTempPath, { force: true }).catch(() => {});
+  }
+}
+
 function detectImageMime(buffer) {
   const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   if (buffer.length >= 8 && buffer.subarray(0, 8).equals(pngSignature)) return 'image/png';
@@ -724,6 +918,7 @@ module.exports = {
   inspectVault,
   openVault,
   readOpenedVaultImage,
+  removeEntryFromOpenedVault,
   restoreOpenedVault,
   constants: { OUTER_MAGIC, ARCHIVE_MAGIC, FORMAT_VERSION, TAG_BYTES }
 };

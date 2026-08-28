@@ -13,6 +13,7 @@ const {
   inspectVault,
   openVault,
   readOpenedVaultImage,
+  removeEntryFromOpenedVault,
   restoreOpenedVault
 } = require('../src/vault');
 
@@ -175,5 +176,68 @@ test('rejects previewing a non-image entry', async (t) => {
     );
   } finally {
     await closeVault(openedVault);
+  }
+});
+
+test('saves one entry as a standalone file and removes it from the vault', async (t) => {
+  const data = await fixture(t);
+  const standalone = path.join(data.root, 'moved-out.txt');
+  const original = await fs.readFile(data.first);
+  await encryptFiles({ inputPaths: [data.first, data.second], outputPath: data.vault, password: 'move one file password' });
+  const openedVault = await openVault({ vaultPath: data.vault, password: 'move one file password' });
+  try {
+    const result = await removeEntryFromOpenedVault({
+      openedVault,
+      entryIndex: 0,
+      outputPath: standalone
+    });
+    assert.equal(result.removedEntry.name, '记录.txt');
+    assert.equal(result.savedPath, standalone);
+    assert.deepEqual(await fs.readFile(standalone), original);
+    assert.deepEqual(result.entries.map((entry) => entry.name), ['记录 (2).txt']);
+  } finally {
+    await closeVault(openedVault);
+  }
+
+  const inspected = await inspectVault(data.vault);
+  assert.equal(inspected.header.fileCount, 1);
+  const reopened = await openVault({ vaultPath: data.vault, password: 'move one file password' });
+  try {
+    assert.deepEqual(reopened.entries.map((entry) => entry.name), ['记录 (2).txt']);
+    const restored = await restoreOpenedVault({ openedVault: reopened, destination: data.output, selectedIndexes: [0] });
+    assert.deepEqual(await fs.readFile(restored.restoredPaths[0]), await fs.readFile(data.second));
+  } finally {
+    await closeVault(reopened);
+  }
+});
+
+test('destroys the last entry while keeping an empty vault reusable', async (t) => {
+  const data = await fixture(t);
+  await encryptFiles({ inputPaths: [data.first], outputPath: data.vault, password: 'empty reusable vault password' });
+  const openedVault = await openVault({ vaultPath: data.vault, password: 'empty reusable vault password' });
+  try {
+    const removed = await removeEntryFromOpenedVault({ openedVault, entryIndex: 0 });
+    assert.equal(removed.savedPath, null);
+    assert.deepEqual(removed.entries, []);
+  } finally {
+    await closeVault(openedVault);
+  }
+
+  const emptyInfo = await inspectVault(data.vault);
+  assert.equal(emptyInfo.header.fileCount, 0);
+  const reopened = await openVault({ vaultPath: data.vault, password: 'empty reusable vault password' });
+  try {
+    assert.deepEqual(reopened.entries, []);
+    const added = await addFilesToOpenedVault({ openedVault: reopened, inputPaths: [data.second] });
+    assert.deepEqual(added.entries.map((entry) => entry.name), ['记录.txt']);
+  } finally {
+    await closeVault(reopened);
+  }
+
+  const finalVault = await openVault({ vaultPath: data.vault, password: 'empty reusable vault password' });
+  try {
+    assert.deepEqual(finalVault.entries.map((entry) => entry.name), ['记录.txt']);
+  } finally {
+    await closeVault(finalVault);
   }
 });

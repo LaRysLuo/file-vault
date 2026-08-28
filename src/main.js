@@ -11,6 +11,7 @@ const {
   inspectVault,
   openVault,
   readOpenedVaultImage,
+  removeEntryFromOpenedVault,
   restoreOpenedVault,
   VaultError
 } = require('./vault');
@@ -393,6 +394,53 @@ ipcMain.handle('vault:save-entries', async (event, { sessionId, selectedIndexes 
       onProgress: (progress) => event.sender.send('vault:progress', progress)
     });
     return { ok: true, result };
+  } catch (error) {
+    return { ok: false, error: publicError(error) };
+  }
+});
+
+ipcMain.handle('vault:move-entry', async (event, { sessionId, entryIndex, mode }) => {
+  const session = vaultSessions.get(sessionId);
+  if (!session || session.ownerId !== event.sender.id) {
+    return { ok: false, error: { code: 'SESSION_EXPIRED', message: '保险箱已自动锁定，请重新输入密码' } };
+  }
+  if (!['save', 'destroy'].includes(mode)) {
+    return { ok: false, error: { code: 'INVALID_ACTION', message: '请选择保存文件或直接销毁' } };
+  }
+  const entry = session.openedVault.entries.find((item) => item.id === entryIndex);
+  if (!entry) {
+    return { ok: false, error: { code: 'ENTRY_NOT_FOUND', message: '找不到保险箱中的这个文件' } };
+  }
+  let outputPath = null;
+  if (mode === 'save') {
+    const save = await dialog.showSaveDialog(mainWindow, {
+      title: '保存并移出保险箱',
+      defaultPath: entry.name
+    });
+    if (save.canceled || !save.filePath) return { ok: false, canceled: true };
+    outputPath = save.filePath;
+  }
+  try {
+    scheduleSessionCleanup(sessionId);
+    const result = await removeEntryFromOpenedVault({
+      openedVault: session.openedVault,
+      entryIndex,
+      outputPath,
+      onProgress: (progress) => event.sender.send('vault:progress', progress)
+    });
+    for (const [viewerId, viewer] of imageViewers) {
+      if (viewer.sessionId !== sessionId) continue;
+      imageViewers.delete(viewerId);
+      if (!viewer.window.isDestroyed()) viewer.window.close();
+    }
+    return {
+      ok: true,
+      result: {
+        removedEntry: result.removedEntry,
+        savedPath: result.savedPath,
+        entries: publicEntries(result.entries)
+      }
+    };
   } catch (error) {
     return { ok: false, error: publicError(error) };
   }
