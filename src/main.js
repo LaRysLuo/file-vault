@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, screen, shell } = require('electron');
 const crypto = require('node:crypto');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
@@ -24,6 +24,8 @@ const {
 } = require('./updater');
 
 let mainWindow;
+let miniWindow;
+let miniSessionId = null;
 let pendingVaultPath = null;
 const vaultSessions = new Map();
 const imageViewers = new Map();
@@ -38,6 +40,16 @@ async function closeSession(sessionId) {
     if (viewer.sessionId !== sessionId) continue;
     imageViewers.delete(viewerId);
     if (!viewer.window.isDestroyed()) viewer.window.close();
+  }
+  if (miniSessionId === sessionId) {
+    miniSessionId = null;
+    if (miniWindow && !miniWindow.isDestroyed()) miniWindow.hide();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+      mainWindow.webContents.send('vault:session-closed', sessionId);
+    }
   }
   await closeVault(session.openedVault);
 }
@@ -59,6 +71,77 @@ function scheduleSessionCleanup(sessionId) {
 
 function publicEntries(entries) {
   return entries.map(({ id, name, size, mtimeMs }) => ({ id, name, size, mtimeMs }));
+}
+
+function sessionIdForOwner(ownerId) {
+  return [...vaultSessions.entries()].find(([, session]) => session.ownerId === ownerId)?.[0] || null;
+}
+
+function miniState() {
+  const session = vaultSessions.get(miniSessionId);
+  if (!session) return { available: false, fileCount: 0, vaultName: '保险箱已锁定' };
+  return {
+    available: true,
+    fileCount: session.openedVault.entries.length,
+    vaultName: path.basename(session.openedVault.vaultPath)
+  };
+}
+
+function sendMiniState(extra = {}) {
+  if (!miniWindow || miniWindow.isDestroyed()) return;
+  miniWindow.webContents.send('mini:state', { ...miniState(), ...extra });
+}
+
+function restoreMainWindow(maximize = false) {
+  miniSessionId = null;
+  if (miniWindow && !miniWindow.isDestroyed()) miniWindow.hide();
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  if (maximize) mainWindow.maximize();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+async function showMiniWindow(sessionId) {
+  const session = vaultSessions.get(sessionId);
+  if (!session || !mainWindow || mainWindow.isDestroyed()) return;
+  miniSessionId = sessionId;
+  if (!miniWindow || miniWindow.isDestroyed()) {
+    miniWindow = new BrowserWindow({
+      width: 148,
+      height: 148,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      hasShadow: true,
+      show: false,
+      webPreferences: {
+        preload: path.join(__dirname, 'mini-preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true
+      }
+    });
+    miniWindow.setMenuBarVisibility(false);
+    miniWindow.setAlwaysOnTop(true, 'floating');
+    const display = screen.getDisplayMatching(mainWindow.getBounds());
+    const x = display.workArea.x + display.workArea.width - 172;
+    const y = display.workArea.y + display.workArea.height - 172;
+    miniWindow.setPosition(x, y, false);
+    miniWindow.on('closed', () => {
+      miniWindow = undefined;
+      miniSessionId = null;
+    });
+    await miniWindow.loadFile(path.join(__dirname, 'renderer', 'mini.html'));
+  }
+  sendMiniState();
+  miniWindow.show();
+  miniWindow.focus();
 }
 
 function previewableEntries(entries) {
@@ -93,9 +176,7 @@ function vaultFromArgs(argv) {
 function sendVaultToWindow(vaultPath) {
   if (!vaultPath) return;
   if (mainWindow && !mainWindow.isDestroyed()) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
+    restoreMainWindow();
     mainWindow.webContents.send('vault:open-file', vaultPath);
   } else {
     pendingVaultPath = vaultPath;
@@ -125,6 +206,20 @@ function createWindow() {
     }
   });
   const ownerId = mainWindow.webContents.id;
+  mainWindow.on('minimize', (event) => {
+    const sessionId = sessionIdForOwner(ownerId);
+    if (!sessionId) return;
+    event.preventDefault();
+    mainWindow.hide();
+    showMiniWindow(sessionId).catch((error) => {
+      console.error(error);
+      restoreMainWindow();
+    });
+  });
+  mainWindow.on('closed', () => {
+    if (miniWindow && !miniWindow.isDestroyed()) miniWindow.close();
+    mainWindow = undefined;
+  });
   mainWindow.webContents.once('destroyed', () => closeOwnerSessions(ownerId));
   mainWindow.webContents.once('did-finish-load', () => {
     if (pendingVaultPath) {
@@ -148,7 +243,8 @@ if (!gotLock) {
     pendingVaultPath = pendingVaultPath || vaultFromArgs(process.argv);
     createWindow();
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      if (mainWindow && !mainWindow.isDestroyed()) restoreMainWindow();
+      else createWindow();
     });
   });
 
@@ -163,9 +259,27 @@ function publicError(error) {
   return { code: 'UNEXPECTED', message: '操作失败，请检查文件权限和磁盘空间后重试' };
 }
 
-ipcMain.handle('dialog:select-files', async () => {
+async function addFilesToSession(sessionId, inputPaths, onProgress) {
+  const session = vaultSessions.get(sessionId);
+  if (!session) throw new VaultError('SESSION_EXPIRED', '保险箱已自动锁定，请重新输入密码');
+  if (session.busy) throw new VaultError('SESSION_BUSY', '保险箱正在处理其他操作，请稍候');
+  session.busy = true;
+  try {
+    scheduleSessionCleanup(sessionId);
+    return await addFilesToOpenedVault({
+      openedVault: session.openedVault,
+      inputPaths,
+      destroySource: true,
+      onProgress
+    });
+  } finally {
+    session.busy = false;
+  }
+}
+
+ipcMain.handle('dialog:select-files', async (_event, purpose) => {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: '选择要加密的文件',
+    title: purpose === 'move' ? '选择要移入保险箱的文件' : '选择要加密的文件',
     properties: ['openFile', 'multiSelections']
   });
   return result.canceled ? [] : result.filePaths;
@@ -240,7 +354,7 @@ ipcMain.handle('vault:unlock', async (event, { vaultPath, password }) => {
       onProgress: (progress) => event.sender.send('vault:progress', progress)
     });
     const sessionId = crypto.randomUUID();
-    vaultSessions.set(sessionId, { ownerId: event.sender.id, openedVault, timer: null });
+    vaultSessions.set(sessionId, { ownerId: event.sender.id, openedVault, timer: null, busy: false });
     scheduleSessionCleanup(sessionId);
     return { ok: true, result: { sessionId, entries: publicEntries(openedVault.entries) } };
   } catch (error) {
@@ -346,26 +460,111 @@ ipcMain.handle('viewer:close', (event) => {
   if (viewer && !viewer.window.isDestroyed()) viewer.window.close();
 });
 
-ipcMain.handle('vault:add-files', async (event, sessionId) => {
+function isMiniSender(event) {
+  return Boolean(miniWindow && !miniWindow.isDestroyed() && event.sender.id === miniWindow.webContents.id);
+}
+
+ipcMain.handle('mini:get-state', (event) => (
+  isMiniSender(event) ? { ok: true, state: miniState() } : { ok: false }
+));
+
+ipcMain.handle('mini:restore', (event) => {
+  if (!isMiniSender(event)) return { ok: false };
+  restoreMainWindow(true);
+  return { ok: true };
+});
+
+ipcMain.on('mini:move', (event, point) => {
+  if (!isMiniSender(event) || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
+  const display = screen.getDisplayNearestPoint({ x: Math.round(point.x), y: Math.round(point.y) });
+  const [width, height] = miniWindow.getSize();
+  const x = Math.max(display.workArea.x, Math.min(Math.round(point.x), display.workArea.x + display.workArea.width - width));
+  const y = Math.max(display.workArea.y, Math.min(Math.round(point.y), display.workArea.y + display.workArea.height - height));
+  miniWindow.setPosition(x, y, false);
+});
+
+ipcMain.handle('mini:add-files', async (event, inputPaths) => {
+  if (!isMiniSender(event) || !miniSessionId) return { ok: false, error: { message: '保险箱已锁定' } };
+  if (!Array.isArray(inputPaths) || inputPaths.length === 0) {
+    return { ok: false, error: { message: '没有读取到可移入的文件' } };
+  }
+  const activeSession = vaultSessions.get(miniSessionId);
+  if (!activeSession) return { ok: false, error: { message: '保险箱已锁定' } };
+  const comparableVaultPath = process.platform === 'win32'
+    ? activeSession.openedVault.vaultPath.toLocaleLowerCase()
+    : activeSession.openedVault.vaultPath;
+  const seen = new Set();
+  const validPaths = [];
+  for (const itemPath of inputPaths.slice(0, 10000)) {
+    if (typeof itemPath !== 'string' || itemPath.length === 0) continue;
+    const resolvedPath = path.resolve(itemPath);
+    const comparablePath = process.platform === 'win32' ? resolvedPath.toLocaleLowerCase() : resolvedPath;
+    if (comparablePath === comparableVaultPath || seen.has(comparablePath)) continue;
+    seen.add(comparablePath);
+    try {
+      if ((await fsp.stat(resolvedPath)).isFile()) validPaths.push(resolvedPath);
+    } catch {}
+  }
+  if (validPaths.length === 0) {
+    return { ok: false, error: { message: '请拖入普通文件，文件夹或当前保险箱不能移入' } };
+  }
+  const confirmation = await dialog.showMessageBox(miniWindow, {
+    type: 'warning',
+    buttons: ['取消', '移入并销毁源文件'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+    title: '移入保险箱',
+    message: `确定将这 ${validPaths.length} 个文件移入保险箱吗？`,
+    detail: '文件成功加入保险箱后，源文件将被覆写、截断并删除。此操作不可撤销。'
+  });
+  if (confirmation.response !== 1) return { ok: false, canceled: true };
+
+  const sessionId = miniSessionId;
+  sendMiniState({ busy: true, status: '正在移入…', percent: 0 });
+  try {
+    const result = await addFilesToSession(sessionId, validPaths, (progress) => {
+      sendMiniState({ busy: true, status: progress.phase === 'destroying' ? '正在销毁源文件…' : '正在加密…', percent: progress.percent });
+    });
+    const entries = publicEntries(result.entries);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('vault:entries-updated', { sessionId, entries });
+    }
+    const failedCount = result.sourceDeletion?.failed.length || 0;
+    sendMiniState({ busy: false, status: failedCount > 0 ? `${failedCount} 个源文件未销毁` : '文件已移入', percent: 100 });
+    return {
+      ok: true,
+      result: { addedCount: result.addedCount, failedCount, fileCount: entries.length }
+    };
+  } catch (error) {
+    const publicFailure = publicError(error);
+    sendMiniState({ busy: false, status: publicFailure.message, error: true });
+    return { ok: false, error: publicFailure };
+  }
+});
+
+ipcMain.handle('vault:add-files', async (event, payload) => {
+  const { sessionId, inputPaths } = payload || {};
   const session = vaultSessions.get(sessionId);
   if (!session || session.ownerId !== event.sender.id) {
     return { ok: false, error: { code: 'SESSION_EXPIRED', message: '保险箱已自动锁定，请重新输入密码' } };
   }
-  const selected = await dialog.showOpenDialog(mainWindow, {
-    title: '选择要添加到保险箱的文件',
-    properties: ['openFile', 'multiSelections']
-  });
-  if (selected.canceled || selected.filePaths.length === 0) return { ok: false, canceled: true };
+  if (!Array.isArray(inputPaths) || inputPaths.length === 0) {
+    return { ok: false, error: { code: 'NO_FILES', message: '请至少选择一个要移入保险箱的文件' } };
+  }
   try {
-    scheduleSessionCleanup(sessionId);
-    const result = await addFilesToOpenedVault({
-      openedVault: session.openedVault,
-      inputPaths: selected.filePaths,
-      onProgress: (progress) => event.sender.send('vault:progress', progress)
-    });
+    const result = await addFilesToSession(
+      sessionId,
+      inputPaths,
+      (progress) => event.sender.send('vault:progress', progress)
+    );
     return {
       ok: true,
-      result: { addedCount: result.addedCount, entries: publicEntries(result.entries) }
+      result: {
+        addedCount: result.addedCount,
+        entries: publicEntries(result.entries),
+        sourceDeletion: result.sourceDeletion
+      }
     };
   } catch (error) {
     return { ok: false, error: publicError(error) };

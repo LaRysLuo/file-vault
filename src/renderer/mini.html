@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+  <title>文件保险箱悬浮箱</title>
+  <link rel="stylesheet" href="mini.css">
+</head>
+<body>
+  <button id="floating-vault" class="floating-vault" type="button" aria-label="打开文件保险箱">
+    <span class="vault-body" aria-hidden="true">
+      <span class="vault-door">
+        <span class="vault-wheel"><i></i><i></i><i></i><i></i></span>
+      </span>
+      <span id="file-count" class="file-count">0</span>
+    </span>
+    <strong id="status">拖入文件</strong>
+    <span id="progress" class="progress"></span>
+  </button>
+  <script src="mini.js"></script>
+</body>
+</html>

@@ -165,6 +165,28 @@ test('adds files to an open vault and previews authenticated images', async (t) 
   }
 });
 
+test('destroys source files after adding them to an open vault', async (t) => {
+  const data = await fixture(t);
+  const original = await fs.readFile(data.second);
+  await encryptFiles({ inputPaths: [data.first], outputPath: data.vault, password: 'move into open vault password' });
+  const openedVault = await openVault({ vaultPath: data.vault, password: 'move into open vault password' });
+  try {
+    const updated = await addFilesToOpenedVault({ openedVault, inputPaths: [data.second] });
+    assert.equal(updated.addedCount, 1);
+    assert.deepEqual(updated.sourceDeletion.deletedPaths, [data.second]);
+    assert.deepEqual(updated.sourceDeletion.failed, []);
+    await assert.rejects(fs.access(data.second));
+    const restored = await restoreOpenedVault({
+      openedVault,
+      destination: data.output,
+      selectedIndexes: [1]
+    });
+    assert.deepEqual(await fs.readFile(restored.restoredPaths[0]), original);
+  } finally {
+    await closeVault(openedVault);
+  }
+});
+
 test('rejects previewing a non-image entry', async (t) => {
   const data = await fixture(t);
   await encryptFiles({ inputPaths: [data.first], outputPath: data.vault, password: 'non image password' });

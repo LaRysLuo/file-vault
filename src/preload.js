@@ -3,7 +3,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('fileVault', {
-  selectFiles: () => ipcRenderer.invoke('dialog:select-files'),
+  selectFiles: (purpose) => ipcRenderer.invoke('dialog:select-files', purpose),
   selectVault: () => ipcRenderer.invoke('dialog:select-vault'),
   classifyPaths: (paths) => ipcRenderer.invoke('vault:classify-paths', paths),
   inspectVault: (vaultPath) => ipcRenderer.invoke('vault:inspect', vaultPath),
@@ -11,7 +11,7 @@ contextBridge.exposeInMainWorld('fileVault', {
   unlock: (vaultPath, password) => ipcRenderer.invoke('vault:unlock', { vaultPath, password }),
   previewEntry: (sessionId, entryIndex) => ipcRenderer.invoke('vault:preview-entry', { sessionId, entryIndex }),
   openImageViewer: (sessionId, entryIndex) => ipcRenderer.invoke('vault:open-image-viewer', { sessionId, entryIndex }),
-  addFilesToVault: (sessionId) => ipcRenderer.invoke('vault:add-files', sessionId),
+  addFilesToVault: (sessionId, inputPaths) => ipcRenderer.invoke('vault:add-files', { sessionId, inputPaths }),
   saveEntries: (sessionId, selectedIndexes) => ipcRenderer.invoke('vault:save-entries', { sessionId, selectedIndexes }),
   moveEntry: (sessionId, entryIndex, mode) => ipcRenderer.invoke('vault:move-entry', { sessionId, entryIndex, mode }),
   lock: (sessionId) => ipcRenderer.invoke('vault:lock', sessionId),
@@ -30,6 +30,16 @@ contextBridge.exposeInMainWorld('fileVault', {
     const listener = (_event, vaultPath) => callback(vaultPath);
     ipcRenderer.on('vault:open-file', listener);
     return () => ipcRenderer.removeListener('vault:open-file', listener);
+  },
+  onEntriesUpdated: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('vault:entries-updated', listener);
+    return () => ipcRenderer.removeListener('vault:entries-updated', listener);
+  },
+  onSessionClosed: (callback) => {
+    const listener = (_event, sessionId) => callback(sessionId);
+    ipcRenderer.on('vault:session-closed', listener);
+    return () => ipcRenderer.removeListener('vault:session-closed', listener);
   },
   onUpdateState: (callback) => {
     const listener = (_event, updateState) => callback(updateState);

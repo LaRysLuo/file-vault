@@ -543,7 +543,7 @@ async function copyHandleRange(inputHandle, outputHandle, start, end) {
   }
 }
 
-async function addFilesToOpenedVault({ openedVault, inputPaths, onProgress }) {
+async function addFilesToOpenedVault({ openedVault, inputPaths, destroySource = true, onProgress }) {
   if (!openedVault || !Buffer.isBuffer(openedVault.key) || openedVault.key.length !== 32) {
     throw new VaultError('SESSION_EXPIRED', '保险箱已自动锁定，请重新输入密码');
   }
@@ -559,12 +559,19 @@ async function addFilesToOpenedVault({ openedVault, inputPaths, onProgress }) {
   const newItems = [];
   for (let index = 0; index < inputPaths.length; index += 1) {
     const inputPath = path.resolve(inputPaths[index]);
-    if (inputPath === openedVault.vaultPath) {
+    if (sameResolvedPath(inputPath, openedVault.vaultPath)) {
       throw new VaultError('OUTPUT_CONFLICT', '不能把当前保险箱添加到它自己内部');
     }
     const stat = await fsp.stat(inputPath);
     if (!stat.isFile()) throw new VaultError('NOT_A_FILE', `${path.basename(inputPath)} 不是普通文件`);
-    newItems.push({ inputPath, name: names[index], size: stat.size, mtimeMs: stat.mtimeMs });
+    newItems.push({
+      inputPath,
+      name: names[index],
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+      dev: stat.dev,
+      ino: stat.ino
+    });
   }
 
   const nextCount = openedVault.fileCount + newItems.length;
@@ -655,8 +662,9 @@ async function addFilesToOpenedVault({ openedVault, inputPaths, onProgress }) {
     openedVault.header = nextHeader;
     const finalStat = await fsp.stat(openedVault.vaultPath);
     openedVault.vaultStat = { size: finalStat.size, mtimeMs: finalStat.mtimeMs, dev: finalStat.dev, ino: finalStat.ino };
+    const sourceDeletion = destroySource ? await destroySourceFiles(newItems, onProgress) : null;
     reportProgress(onProgress, 'ready', 1, 1);
-    return { addedCount: newItems.length, entries: openedVault.entries };
+    return { addedCount: newItems.length, entries: openedVault.entries, sourceDeletion };
   } finally {
     if (updatedHandle) await updatedHandle.close().catch(() => {});
     if (originalHandle) await originalHandle.close().catch(() => {});

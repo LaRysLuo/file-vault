@@ -242,10 +242,60 @@ async function lockCurrentSession() {
   state.vaultEntries = [];
   state.pendingMoveEntryId = null;
   document.body.classList.remove('vault-open');
+  $('#opened-vault').classList.remove('dragging');
   if ($('#file-detail-dialog').open) $('#file-detail-dialog').close();
   if ($('#move-entry-dialog').open) $('#move-entry-dialog').close();
   $('#opened-vault').classList.add('hidden');
   if (sessionId) await window.fileVault.lock(sessionId);
+}
+
+async function moveFilesIntoOpenedVault(paths) {
+  if (state.busy || !state.sessionId || !Array.isArray(paths) || paths.length === 0) return;
+  setBusy(true);
+  try {
+    const classified = await window.fileVault.classifyPaths(paths);
+    const vaultPath = state.vaultPath?.toLocaleLowerCase();
+    const includesCurrentVault = classified.files.some((filePath) => filePath.toLocaleLowerCase() === vaultPath);
+    const seen = new Set();
+    const files = classified.files.filter((filePath) => {
+      const comparablePath = filePath.toLocaleLowerCase();
+      if (comparablePath === vaultPath || seen.has(comparablePath)) return false;
+      seen.add(comparablePath);
+      return true;
+    });
+    if (classified.folders.length > 0) {
+      showToast('文件夹不能移入保险箱，请打开文件夹后选择其中的文件', true);
+    } else if (classified.unavailable.length > 0) {
+      showToast('有项目已失效或不是普通文件，请重新选择', true);
+    } else if (includesCurrentVault) {
+      showToast('不能把当前保险箱移入它自己内部', true);
+    }
+    if (files.length === 0) return;
+
+    const confirmed = window.confirm(
+      `确定将这 ${files.length} 个文件移入保险箱，并在成功加入后销毁源文件吗？\n\n` +
+      '此操作不可撤销。程序会尝试覆写并删除源文件，但 SSD、云盘或文件系统历史仍可能留有副本。'
+    );
+    if (!confirmed) return;
+
+    const response = await window.fileVault.addFilesToVault(state.sessionId, files);
+    if (!response.ok) {
+      if (response.error.code === 'SESSION_EXPIRED') await lockCurrentSession();
+      return showToast(response.error.message, true);
+    }
+    state.vaultEntries = response.result.entries;
+    renderVaultEntries();
+    updateOpenedVaultSummary();
+    const deletion = response.result.sourceDeletion;
+    if (deletion?.failed.length > 0) {
+      showToast(`已向保险箱添加 ${response.result.addedCount} 个文件，但有 ${deletion.failed.length} 个源文件未能完全销毁`, true);
+    } else {
+      showToast(`已向保险箱添加并销毁源文件 ${response.result.addedCount} 个`);
+    }
+  } finally {
+    setBusy(false);
+    if (state.sessionId) updateEntrySelection();
+  }
 }
 
 async function addFiles(paths) {
@@ -437,22 +487,7 @@ $('#move-entry-destroy').addEventListener('click', () => movePendingEntry('destr
 
 $('#add-to-vault').addEventListener('click', async () => {
   if (state.busy || !state.sessionId) return;
-  setBusy(true);
-  try {
-    const response = await window.fileVault.addFilesToVault(state.sessionId);
-    if (response.canceled) return;
-    if (!response.ok) {
-      if (response.error.code === 'SESSION_EXPIRED') await lockCurrentSession();
-      return showToast(response.error.message, true);
-    }
-    state.vaultEntries = response.result.entries;
-    renderVaultEntries();
-    updateOpenedVaultSummary();
-    showToast(`已向保险箱添加 ${response.result.addedCount} 个文件`);
-  } finally {
-    setBusy(false);
-    if (state.sessionId) updateEntrySelection();
-  }
+  await moveFilesIntoOpenedVault(await window.fileVault.selectFiles('move'));
 });
 
 $$('.reveal').forEach((button) => button.addEventListener('click', () => {
@@ -547,8 +582,29 @@ $('#save-selected').addEventListener('click', async () => {
 setupDropZone($('#drop-zone'), addFiles);
 setupDropZone($('#vault-picker'), (paths) => loadVault(paths[0]));
 
-window.addEventListener('dragover', (event) => event.preventDefault());
-window.addEventListener('drop', (event) => event.preventDefault());
+for (const eventName of ['dragenter', 'dragover']) {
+  window.addEventListener(eventName, (event) => {
+    event.preventDefault();
+    if (!state.busy && state.sessionId) {
+      event.dataTransfer.dropEffect = 'move';
+      $('#opened-vault').classList.add('dragging');
+    }
+  });
+}
+window.addEventListener('dragleave', (event) => {
+  if (event.clientX <= 0 || event.clientY <= 0 || event.clientX >= window.innerWidth || event.clientY >= window.innerHeight) {
+    $('#opened-vault').classList.remove('dragging');
+  }
+});
+window.addEventListener('drop', (event) => {
+  event.preventDefault();
+  $('#opened-vault').classList.remove('dragging');
+  if (state.busy || !state.sessionId) return;
+  const paths = [...event.dataTransfer.files]
+    .map((file) => window.fileVault.getPathForFile(file))
+    .filter(Boolean);
+  moveFilesIntoOpenedVault(paths).catch(() => showToast('无法读取拖入的项目，请改用“移入文件”', true));
+});
 
 window.fileVault.onProgress((progress) => {
   const titles = { encrypting: '正在加密文件…', destroying: '正在销毁源文件…', verifying: '正在验证密码与完整性…', updating: '正在更新保险箱…', removing: '正在移出保险箱…', restoring: '正在保存文件…', ready: '保险箱已解锁', complete: '处理完成' };
@@ -567,6 +623,17 @@ window.fileVault.onProgress((progress) => {
 });
 
 window.fileVault.onOpenVault((vaultPath) => loadVault(vaultPath));
+
+window.fileVault.onEntriesUpdated(({ sessionId, entries }) => {
+  if (sessionId !== state.sessionId || !Array.isArray(entries)) return;
+  state.vaultEntries = entries;
+  renderVaultEntries();
+  updateOpenedVaultSummary();
+});
+
+window.fileVault.onSessionClosed((sessionId) => {
+  if (sessionId === state.sessionId) lockCurrentSession();
+});
 
 $('#open-updater').addEventListener('click', async () => {
   $('#update-dialog').showModal();

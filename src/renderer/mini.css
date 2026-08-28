@@ -1,0 +1,46 @@
+:root {
+  color-scheme: light;
+  font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; user-select: none; }
+button { font: inherit; }
+
+.floating-vault {
+  position: relative;
+  display: grid;
+  width: 132px;
+  height: 132px;
+  margin: 8px;
+  padding: 13px 10px 10px;
+  place-items: center;
+  align-content: center;
+  gap: 7px;
+  overflow: hidden;
+  border: 1px solid rgba(255,255,255,.78);
+  border-radius: 28px;
+  color: #ecfff6;
+  background: linear-gradient(145deg, rgba(31,116,84,.97), rgba(11,72,49,.98));
+  box-shadow: 0 14px 34px rgba(10,45,32,.34), inset 0 1px rgba(255,255,255,.3);
+  cursor: grab;
+  transition: transform .15s, box-shadow .15s, background .15s;
+}
+.floating-vault:hover { transform: translateY(-2px); box-shadow: 0 18px 40px rgba(10,45,32,.4), inset 0 1px rgba(255,255,255,.34); }
+.floating-vault.pointer-down { cursor: grabbing; transform: scale(.98); }
+.floating-vault.dragging-file { background: linear-gradient(145deg, #218961, #0d5c3f); box-shadow: 0 0 0 5px rgba(83,206,153,.25), 0 18px 40px rgba(10,45,32,.4); }
+.floating-vault.busy { cursor: wait; }
+
+.vault-body { position: relative; display: block; width: 68px; height: 58px; padding: 6px; border-radius: 12px; background: linear-gradient(145deg, #d9e6df, #91ab9e); box-shadow: inset 0 0 0 2px rgba(255,255,255,.5), 0 7px 14px rgba(0,0,0,.2); }
+.vault-door { display: grid; width: 100%; height: 100%; place-items: center; border: 2px solid #315d4c; border-radius: 8px; background: linear-gradient(145deg, #fbfffd, #c4d6cd); }
+.vault-wheel { position: relative; width: 25px; height: 25px; border: 4px solid #176b4b; border-radius: 50%; box-shadow: inset 0 0 0 2px #e5efe9; }
+.vault-wheel::after { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: #176b4b; }
+.vault-wheel i { position: absolute; left: 8px; top: -7px; width: 2px; height: 31px; border-radius: 2px; background: #176b4b; transform-origin: center; }
+.vault-wheel i:nth-child(2) { transform: rotate(45deg); }
+.vault-wheel i:nth-child(3) { transform: rotate(90deg); }
+.vault-wheel i:nth-child(4) { transform: rotate(135deg); }
+.file-count { position: absolute; right: -9px; top: -10px; min-width: 27px; height: 27px; padding: 0 7px; border: 2px solid rgba(255,255,255,.9); border-radius: 99px; color: #563710; background: #ffc867; box-shadow: 0 4px 10px rgba(0,0,0,.2); font-size: 11px; font-weight: 850; line-height: 23px; text-align: center; }
+.floating-vault strong { display: block; max-width: 106px; overflow: hidden; font-size: 11px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.progress { position: absolute; left: 12px; right: 12px; bottom: 8px; height: 3px; overflow: hidden; border-radius: 99px; background: rgba(255,255,255,.18); }
+.progress::after { content: ""; display: block; width: var(--progress, 0%); height: 100%; border-radius: inherit; background: #ffc867; transition: width .16s; }
+.floating-vault.error strong { color: #ffd1c8; }
