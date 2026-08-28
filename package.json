@@ -1,6 +1,6 @@
 {
   "name": "file-vault",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "A cross-platform encrypted file vault for Windows and macOS",
   "main": "src/main.js",
   "author": "File Vault",
