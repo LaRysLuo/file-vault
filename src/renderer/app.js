@@ -7,6 +7,8 @@ const state = {
   vaultEntries: [],
   busy: false,
   toastTimer: null,
+  thumbnailObserver: null,
+  thumbnailGeneration: 0,
   update: { status: 'idle', currentVersion: '—' }
 };
 const $ = (selector) => document.querySelector(selector);
@@ -121,10 +123,6 @@ function renderFiles() {
   const list = $('#file-list');
   list.replaceChildren(...state.files.map((filePath) => {
     const item = document.createElement('li');
-    item.dataset.entryId = String(entry.id);
-    item.tabIndex = 0;
-    item.setAttribute('role', 'button');
-    item.setAttribute('aria-label', canPreviewImage(entry.name) ? `预览 ${entry.name}` : `查看 ${entry.name} 的详情`);
     const dot = document.createElement('span');
     dot.className = 'file-dot';
     const name = document.createElement('span');
@@ -139,25 +137,69 @@ function renderFiles() {
 function updateEntrySelection() {
   const checkboxes = $$('.entry-select');
   const selected = checkboxes.filter((checkbox) => checkbox.checked).length;
+  checkboxes.forEach((checkbox) => {
+    checkbox.closest('li')?.classList.toggle('selected', checkbox.checked);
+  });
   $('#selected-entry-count').textContent = `已选择 ${selected} / ${checkboxes.length}`;
   $('#select-all-entries').checked = checkboxes.length > 0 && selected === checkboxes.length;
   $('#select-all-entries').indeterminate = selected > 0 && selected < checkboxes.length;
   $('#save-selected').disabled = state.busy || selected === 0;
 }
 
+async function loadEntryThumbnail(item, generation) {
+  if (generation !== state.thumbnailGeneration || item.dataset.thumbnailState) return;
+  item.dataset.thumbnailState = 'loading';
+  const entryId = Number(item.dataset.entryId);
+  const sessionId = state.sessionId;
+  const thumbnail = item.querySelector('.entry-thumbnail');
+  try {
+    const response = await window.fileVault.previewEntry(sessionId, entryId);
+    if (generation !== state.thumbnailGeneration || sessionId !== state.sessionId || !item.isConnected) return;
+    if (!response.ok) {
+      item.dataset.thumbnailState = 'unavailable';
+      if (response.error.code === 'SESSION_EXPIRED') await lockCurrentSession();
+      return;
+    }
+    const image = document.createElement('img');
+    image.alt = '';
+    image.decoding = 'async';
+    image.onload = () => {
+      if (generation !== state.thumbnailGeneration || !item.isConnected) return;
+      item.classList.add('has-thumbnail');
+      item.dataset.thumbnailState = 'ready';
+    };
+    image.onerror = () => { item.dataset.thumbnailState = 'unavailable'; };
+    image.src = `data:${response.result.mimeType};base64,${response.result.data}`;
+    thumbnail.append(image);
+  } catch {
+    if (generation === state.thumbnailGeneration) item.dataset.thumbnailState = 'unavailable';
+  }
+}
+
 function renderVaultEntries() {
+  state.thumbnailGeneration += 1;
+  const generation = state.thumbnailGeneration;
+  state.thumbnailObserver?.disconnect();
   const list = $('#vault-entry-list');
   list.replaceChildren(...state.vaultEntries.map((entry) => {
     const item = document.createElement('li');
+    item.dataset.entryId = String(entry.id);
+    item.tabIndex = 0;
+    item.setAttribute('role', 'button');
+    item.setAttribute('aria-label', canPreviewImage(entry.name) ? `全屏预览 ${entry.name}` : `查看 ${entry.name} 的详情`);
+    item.classList.toggle('previewable', canPreviewImage(entry.name));
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.checked = true;
     checkbox.className = 'entry-select';
     checkbox.dataset.index = String(entry.id);
     checkbox.setAttribute('aria-label', `选择 ${entry.name}`);
+    const thumbnail = document.createElement('div');
+    thumbnail.className = 'entry-thumbnail';
     const type = document.createElement('span');
     type.className = 'entry-type';
     type.textContent = fileType(entry.name).slice(0, 4);
+    thumbnail.append(type);
     const copy = document.createElement('div');
     copy.className = 'entry-copy';
     const name = document.createElement('strong');
@@ -166,9 +208,17 @@ function renderVaultEntries() {
     const meta = document.createElement('span');
     meta.textContent = `${formatBytes(entry.size)} · ${formatDate(entry.mtimeMs)}`;
     copy.append(name, meta);
-    item.append(checkbox, type, copy);
+    item.append(checkbox, thumbnail, copy);
     return item;
   }));
+  state.thumbnailObserver = new IntersectionObserver((records) => {
+    records.forEach((record) => {
+      if (!record.isIntersecting) return;
+      state.thumbnailObserver?.unobserve(record.target);
+      loadEntryThumbnail(record.target, generation);
+    });
+  }, { root: list, rootMargin: '180px' });
+  list.querySelectorAll('li.previewable').forEach((item) => state.thumbnailObserver.observe(item));
   updateEntrySelection();
 }
 
@@ -179,8 +229,12 @@ function updateOpenedVaultSummary() {
 
 async function lockCurrentSession() {
   const sessionId = state.sessionId;
+  state.thumbnailGeneration += 1;
+  state.thumbnailObserver?.disconnect();
+  state.thumbnailObserver = null;
   state.sessionId = null;
   state.vaultEntries = [];
+  document.body.classList.remove('vault-open');
   if ($('#file-detail-dialog').open) $('#file-detail-dialog').close();
   $('#opened-vault').classList.add('hidden');
   if (sessionId) await window.fileVault.lock(sessionId);
@@ -399,6 +453,7 @@ $('#decrypt-form').addEventListener('submit', async (event) => {
     $('#decrypt-password').value = '';
     $('#decrypt-form').classList.add('hidden');
     $('#opened-vault').classList.remove('hidden');
+    document.body.classList.add('vault-open');
     $('#opened-vault-name').textContent = fileName(state.vaultPath);
     updateOpenedVaultSummary();
     renderVaultEntries();
